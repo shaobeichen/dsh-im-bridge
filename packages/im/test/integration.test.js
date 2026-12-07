@@ -46,7 +46,7 @@ class ScriptedAdapter extends LlmAdapter {
 async function waitFor(predicate, { timeoutMs = 5000, intervalMs = 40, label = 'condition' } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const value = predicate();
+    const value = await predicate();
     if (value) return value;
     await new Promise((r) => setTimeout(r, intervalMs));
   }
@@ -160,7 +160,14 @@ test('派活 → 审批 → 放行 → 结果卡片（全链路）', async () =>
     assert.ok(result.text.includes('120 in / 18 out'), '结果卡片包含 token 用量');
     // 6) 审批日志已写
     const { readFile } = await import('node:fs/promises');
-    const log = await readFile(join(im.storeDir, 'approvals.log'), 'utf8');
+    // appendLog 是 fire-and-forget，落盘可能晚于结果卡片，故轮询等待
+    const log = await waitFor(async () => {
+      try {
+        return await readFile(join(im.storeDir, 'approvals.log'), 'utf8');
+      } catch {
+        return '';
+      }
+    }, { label: 'approvals.log' });
     assert.ok(log.includes('allowed-once'), '审批日志记录放行');
     assert.ok(log.includes('test-danger'));
   } finally {
