@@ -106,6 +106,13 @@ export class ImRuntime extends Service {
 
     this.map = new SessionMap(this.storeDir);
     await this.map.load();
+    // 启动期 profile 会被重组，本插件可能在 await 期间被卸载。此时再调 ctx.on
+    // 会抛 INACTIVE_EFFECT，进而被 cordis 当成 fatal load failure 杀掉整个 Host。
+    // 卸载后 cordis 的 fiber.uid 置 null（即 assertActive 的判据），据此提前收手。
+    if (this.ctx.fiber?.uid === null) {
+      this.log.info('im: disposed during init, skip mount');
+      return;
+    }
     // 配置中的 allowlist/admins 为权威来源，与运行期追加合并
     for (const u of cfg.security.allowlist ?? []) this.map.allowlist.add(u);
     for (const u of cfg.security.admins ?? []) this.map.admins.add(u);
@@ -737,7 +744,8 @@ export class ImRuntime extends Service {
   }
 
   async dispose() {
-    await this._ready;
+    // 初始化失败/被中断时不要把这个错误再抛给 cordis（会升级成 fatal）。
+    await this._ready.catch(() => {});
     for (const d of this._dispose) d();
     this._dispose = [];
   }
